@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.youyimc.verticalrenderingculling.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.youyimc.verticalrenderingculling.mixin.VrcMixinPlugin",
+  "client": [
+    "sodium.SodiumGameOptionPagesMixin",
+    "sodium.SodiumOcclusionCullerMixin",
+    "sodium.SodiumRenderSectionManagerMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

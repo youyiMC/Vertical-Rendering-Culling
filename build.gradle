@@ -1,0 +1,144 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.149'
+    id 'idea'
+}
+
+// Optional escape hatch for sandboxed/CI builds where the default build/ directory
+// cannot be replaced or deleted. Normal builds keep using build/.
+def vrcBuildDir = providers.gradleProperty('vrcBuildDir')
+if (vrcBuildDir.isPresent()) {
+    layout.buildDirectory = layout.projectDirectory.dir(vrcBuildDir.get())
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = "${mod_version}-${dist_suffix}"
+group = mod_group_id
+
+sourceSets.main.resources {
+    srcDir('src/generated/resources')
+    exclude("**/*.bbmodel")
+    exclude("src/generated/**/.cache")
+}
+
+repositories {
+    mavenCentral()
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    // Parchment is omitted for the 1.21.2-1.21.5 band: no matching mappings release is pinned
+    // for 1.21.5, and parameter names do not affect behaviour.
+
+    runs {
+        client {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+dependencies {
+    // Band 1.21.2-1.21.5 ships the Sodium 0.6 line only: Sodium published 0.6.x for 1.21.2/1.21.3,
+    // 1.21.4 and 1.21.5, and never a 0.8 build for those versions. The 0.8 adapter is therefore
+    // not part of this band (no sodium08 source set, no Sodium08 mixin).
+    compileOnly files('libs/sodium-neoforge-0.6.13+mc1.21.5.jar')
+    testImplementation files('libs/sodium-neoforge-0.6.13+mc1.21.5.jar')
+
+    // Distant Horizons: API-only jar, compile-time optional.
+    compileOnly files('libs/distanthorizons-api-3.4.1.jar')
+
+    def localJunit = file('../.reference/tools/junit-console.jar')
+    if (localJunit.exists()) {
+        testImplementation files(localJunit)
+    } else {
+        testImplementation platform('org.junit:junit-bom:5.11.4')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+}
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            from components.java
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/repo"
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    classpath += sourceSets.main.compileClasspath
+}
+
+tasks.named('compileTestJava') {
+    classpath += sourceSets.main.compileClasspath
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
+
+tasks.named('jar') {
+    // Ship the license with the artifact (GPL-3.0 requires it, mod hosts expect it).
+    from('LICENSE') { into 'META-INF' }
+}
