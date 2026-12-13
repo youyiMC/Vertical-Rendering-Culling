@@ -1,0 +1,155 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.149'
+    id 'idea'
+}
+
+def vrcBuildDir = providers.gradleProperty('vrcBuildDir')
+if (vrcBuildDir.isPresent()) {
+    layout.buildDirectory = layout.projectDirectory.dir(vrcBuildDir.get())
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = "${mod_version}-${dist_suffix}"
+group = mod_group_id
+
+sourceSets.main.resources {
+    srcDir('src/generated/resources')
+    exclude("**/*.bbmodel")
+    exclude("src/generated/**/.cache")
+}
+
+repositories {
+    mavenCentral()
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        server {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+        }
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+// ---------------------------------------------------------------------------------------
+// Band 1.21.11 ships Sodium 0.8 only.
+//
+// 0.8 replaced the options screen with the ConfigEntryPoint API and is the only generation with
+// a 1.21.11 build, so the legacy GUI adapters (SodiumGameOptionPages + the ChunkUpdateType queue)
+// are not part of this band. Both Sodium 0.8 artifacts come from the jar-in-jar payload: the
+// implementation jar is what our mixins compile against.
+// ---------------------------------------------------------------------------------------
+def sodiumCodeJar = file('libs/sodium-neoforge-0.8.15+mc1.21.11-code.jar')
+
+sourceSets {
+    sodium08 {
+        java.srcDir 'src/sodium08/java'
+        compileClasspath = sourceSets.main.output +
+                sourceSets.main.compileClasspath +
+                files(sodiumCodeJar)
+    }
+}
+
+tasks.named('jar') {
+    // Ship the license with the artifact (GPL-3.0 requires it, mod hosts expect it).
+    from('LICENSE') { into 'META-INF' }
+    from sourceSets.sodium08.output
+}
+
+dependencies {
+    compileOnly files(sodiumCodeJar)
+    testImplementation files(sodiumCodeJar)
+    compileOnly files('libs/distanthorizons-api-3.4.1.jar')
+
+    def localJunit = file('../.reference/tools/junit-console.jar')
+    if (localJunit.exists()) {
+        testImplementation files(localJunit)
+    } else {
+        testImplementation platform('org.junit:junit-bom:5.11.4')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+}
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            loader_version_range   : loader_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            from components.java
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/repo"
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    classpath += sourceSets.main.compileClasspath
+}
+
+tasks.named('compileTestJava') {
+    classpath += sourceSets.main.compileClasspath
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
